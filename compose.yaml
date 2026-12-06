@@ -1,0 +1,22 @@
+services:
+  roome:
+    image: ghcr.io/veda233/roome-cloud:latest
+    restart: unless-stopped
+    environment:
+      ROOME_IP: ${ROOME_IP:-192.168.50.236}
+      DEVICE_IP: ${DEVICE_IP:-192.168.50.24}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./data:/data
+    networks:
+      roome_lan:
+        ipv4_address: ${ROOME_IP:-192.168.50.236}
+networks:
+  roome_lan:
+    driver: macvlan
+    driver_opts:
+      parent: ${LAN_PARENT:-enp3s0}
+    ipam:
+      config:
+        - subnet: ${LAN_SUBNET:-192.168.50.0/24}
+          gateway: ${LAN_GATEWAY:-192.168.50.1}
