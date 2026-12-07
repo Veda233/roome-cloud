@@ -7,6 +7,9 @@ DEVICE=str(ipaddress.IPv4Address(os.getenv('DEVICE_IP','192.168.50.24')))
 TOKEN=os.getenv('ROOME_TOKEN','roome-local-token-2026')
 logs=collections.deque(maxlen=200); clients=set(); decoder=json.JSONDecoder()
 last_heartbeat=0; last_reply={}
+reply_waiters={}; command_lock=asyncio.Lock()
+MUSIC=Path('/data/music')
+ALARM_READ=set(range(103,132,2)); ALARM_WRITE=set(range(104,133,2))
 HEARTBEAT_ACK=os.getenv('ROOME_HEARTBEAT_ACK','1')=='1'
 AUTO_TIME=os.getenv('ROOME_AUTO_TIME','1')=='1'
 def log(s):
@@ -57,7 +60,10 @@ async def tcp(reader,writer):
                     log('RX '+json.dumps(safe,ensure_ascii=False))
                     if 'c' in obj:
                         for k in keys:
-                            if isinstance(k,int): last_reply[k]=safe
+                            if isinstance(k,int):
+                                last_reply[k]=safe
+                                pending=reply_waiters.get(k)
+                                if pending and not pending.done(): pending.set_result(safe)
     except asyncio.CancelledError: raise
     except Exception as e: log(f'TCP error: {type(e).__name__}: {e}')
     finally:
@@ -67,6 +73,47 @@ async def send(k,v):
     for w in list(clients):
         try: w.write(data); await w.drain(); log('TX '+data.decode())
         except ConnectionError: clients.discard(w)
+def same_origin(r):
+    if r.headers.get('Origin') != f'{r.scheme}://{r.host}': raise web.HTTPForbidden()
+async def exchange(k,v):
+    async with command_lock:
+        if not clients: raise web.HTTPServiceUnavailable(text='设备未连接')
+        future=asyncio.get_running_loop().create_future()
+        reply_waiters[k]=future
+        try:
+            await send(k,v)
+            try: return {'sent':True,'reply':await asyncio.wait_for(future,5)}
+            except asyncio.TimeoutError: return {'sent':True,'reply':None}
+        finally: reply_waiters.pop(k,None)
+async def lab(r):
+    same_origin(r)
+    d=await r.json(); k=d.get('k'); v=d.get('v')
+    if type(k) is not int or k not in ALARM_READ|ALARM_WRITE|{202,205,206,210,213,214}: raise web.HTTPBadRequest(text='Unsupported command')
+    if k in ALARM_WRITE|{206,210,202,214} and d.get('confirm') is not True: raise web.HTTPBadRequest(text='Explicit confirmation required')
+    if len(json.dumps(v).encode())>8192: raise web.HTTPBadRequest(text='Payload too large')
+    return web.json_response(await exchange(k,v))
+async def music_list(r):
+    return web.json_response([{'id':int(p.stem),'size':p.stat().st_size,'url':f'http://{IP}:28688/music/{p.name}'} for p in sorted(MUSIC.glob('*.mp3')) if p.stem.isdigit()])
+async def music_upload(r):
+    same_origin(r)
+    try: n=int(r.query.get('id','0'))
+    except ValueError: raise web.HTTPBadRequest(text='Invalid ID')
+    if not 151<=n<=199: raise web.HTTPBadRequest(text='ID must be 151-199')
+    target=MUSIC/f'{n}.mp3'
+    if target.exists(): raise web.HTTPConflict(text='ID already exists')
+    data=await r.read()
+    if not 128<=len(data)<=5*1024*1024: raise web.HTTPBadRequest(text='MP3 size must be 128 bytes to 5 MiB')
+    if not (data.startswith(b'ID3') or (data[0]==255 and data[1]&224==224)): raise web.HTTPBadRequest(text='Not an MP3 header')
+    try:
+        with target.open('xb') as out: out.write(data)
+    except FileExistsError: raise web.HTTPConflict(text='ID already exists')
+    return web.json_response({'id':n,'url':f'http://{IP}:28688/music/{n}.mp3'})
+async def music_file(r):
+    n=r.match_info['id']
+    if not n.isdigit() or not 151<=int(n)<=199: raise web.HTTPNotFound()
+    path=MUSIC/f'{int(n)}.mp3'
+    if not path.is_file(): raise web.HTTPNotFound()
+    return web.FileResponse(path,headers={'Content-Type':'audio/mpeg'})
 async def command(r):
     if r.headers.get('Origin') != f'{r.scheme}://{r.host}': raise web.HTTPForbidden()
     if not clients: raise web.HTTPServiceUnavailable(text='设备未连接')
@@ -76,11 +123,12 @@ async def command(r):
     elif k in (166,170): v=max(0,min(100,int(v)))
     elif k in (9,165,169,181): v=0
     else: raise web.HTTPBadRequest()
-    await send(k,v); return web.json_response({'sent':True})
-async def status(r): return web.json_response({'online':len(clients),'logs':list(logs),'last_heartbeat':last_heartbeat,'last_reply':last_reply,'version':'0.3'})
+    return web.json_response(await exchange(k,v))
+async def status(r): return web.json_response({'online':len(clients),'logs':list(logs),'last_heartbeat':last_heartbeat,'last_reply':last_reply,'version':'0.4'})
 async def index(r): return web.FileResponse('/srv/index.html')
 async def main():
     os.makedirs('/data',exist_ok=True)
+    MUSIC.mkdir(exist_ok=True)
     if not os.path.exists('/data/key.pem') or not os.path.exists('/data/cert.pem'):
         subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','3650','-subj','/CN=io.myroome.com','-keyout','/data/key.pem','-out','/data/cert.pem'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.minimum_version=ssl.TLSVersion.TLSv1; ctx.set_ciphers('DEFAULT:@SECLEVEL=0'); ctx.load_cert_chain('/data/cert.pem','/data/key.pem')
@@ -111,7 +159,7 @@ async def main():
     dns=await asyncio.create_subprocess_exec('/usr/local/bin/coredns','-conf','/tmp/Corefile')
     try:
         a=web.Application(); a.router.add_route('*','/authDevice',auth); ar=web.AppRunner(a,access_log=None); await ar.setup(); await web.TCPSite(ar,IP,443,ssl_context=ctx).start()
-        b=web.Application(); b.router.add_get('/',index); b.router.add_get('/status',status); b.router.add_post('/command',command); br=web.AppRunner(b,access_log=None); await br.setup(); await web.TCPSite(br,IP,28688).start()
+        b=web.Application(client_max_size=5*1024*1024); b.router.add_get('/',index); b.router.add_get('/status',status); b.router.add_post('/command',command); b.router.add_post('/lab',lab); b.router.add_get('/music',music_list); b.router.add_post('/music',music_upload); b.router.add_get('/music/{id}.mp3',music_file); br=web.AppRunner(b,access_log=None); await br.setup(); await web.TCPSite(br,IP,28688).start()
         s=await asyncio.start_server(tcp,IP,9898); log('服务启动')
         async with s:
             code=await dns.wait()
