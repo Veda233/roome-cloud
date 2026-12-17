@@ -11,6 +11,7 @@ last_heartbeat=0; last_reply={}
 reply_waiters={}; command_lock=asyncio.Lock()
 MUSIC=Path('/data/music')
 ALARM_READ=set(range(103,132,2)); ALARM_WRITE=set(range(104,133,2))
+LOGIN_ACK=os.getenv('ROOME_LOGIN_ACK',os.getenv('ROOME_HEARTBEAT_ACK','1'))=='1'
 HEARTBEAT_ACK=os.getenv('ROOME_HEARTBEAT_ACK','1')=='1'
 AUTO_TIME=os.getenv('ROOME_AUTO_TIME','1')=='1'
 def log(s):
@@ -52,7 +53,7 @@ async def tcp(reader,writer):
                 if not isinstance(keys,list): continue
                 if 1 in keys and 'c' not in obj:
                     log('设备登录 (token hidden)')
-                    if HEARTBEAT_ACK:
+                    if LOGIN_ACK:
                         writer.write(b'{"k":[1],"v":[0],"c":200}')
                         await writer.drain()
                         log('TX experimental login ACK')
