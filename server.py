@@ -4,6 +4,7 @@ from aiohttp import web
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(message)s')
 IP=str(ipaddress.IPv4Address(os.getenv('ROOME_IP','192.168.50.236')))
 DEVICE=str(ipaddress.IPv4Address(os.getenv('DEVICE_IP','192.168.50.24')))
+DEVICE_NETWORK=ipaddress.ip_network(os.getenv('DEVICE_NETWORK','192.168.50.0/24'),strict=False)
 TOKEN=os.getenv('ROOME_TOKEN','roome-local-token-2026')
 logs=collections.deque(maxlen=200); clients=set(); decoder=json.JSONDecoder()
 last_heartbeat=0; last_reply={}
@@ -14,10 +15,15 @@ HEARTBEAT_ACK=os.getenv('ROOME_HEARTBEAT_ACK','1')=='1'
 AUTO_TIME=os.getenv('ROOME_AUTO_TIME','1')=='1'
 def log(s):
     logs.append(f'{time.strftime("%H:%M:%S")} {s}'); logging.info(s)
-def allowed(ip): return ip==DEVICE or ip=='127.0.0.1'
+def allowed(ip):
+    try: return ipaddress.ip_address(ip) in DEVICE_NETWORK or ipaddress.ip_address(ip).is_loopback
+    except ValueError: return False
 async def auth(r):
     if not allowed(r.remote): raise web.HTTPForbidden()
-    log(f'认证请求 {r.method} {r.path} 参数名={list(r.query)}')
+    if r.query.get('d') != os.getenv('ROOME_DEVICE_CODE','a0191e63'):
+        log(f'拒绝未知设备认证 {r.remote}')
+        raise web.HTTPForbidden()
+    log(f'认证请求 {r.method} {r.path} 来源={r.remote} 参数名={list(r.query)}')
     return web.json_response({'access_token':TOKEN,'ssid':'ROOME_LOCAL_WIFI','server':IP})
 async def tcp(reader,writer):
     global last_heartbeat
