@@ -29,13 +29,19 @@ async def tcp(reader,writer):
     global last_heartbeat
     ip=writer.get_extra_info('peername')[0]
     if not allowed(ip): writer.close(); return
-    clients.add(writer); log(f'设备连接 {ip}'); buf=''
+    clients.add(writer); connected_at=time.monotonic(); close_reason='unknown'; log(f'设备连接 {ip} peer={writer.get_extra_info("peername")}'); buf=''
     import codecs
     utf=codecs.getincrementaldecoder('utf-8')(errors='replace')
     try:
-        while data:=await reader.read(4096):
+        while True:
+            data=await reader.read(4096)
+            if not data:
+                close_reason=f'EOF from peer, at_eof={reader.at_eof()}'
+                break
             buf+=utf.decode(data)
-            if len(buf)>65536: break
+            if len(buf)>65536:
+                close_reason=f'buffer overflow {len(buf)} bytes'
+                break
             while buf.strip():
                 buf=buf.lstrip()
                 try: obj,end=decoder.raw_decode(buf)
@@ -70,10 +76,17 @@ async def tcp(reader,writer):
                                 last_reply[k]=safe
                                 pending=reply_waiters.get(k)
                                 if pending and not pending.done(): pending.set_result(safe)
-    except asyncio.CancelledError: raise
-    except Exception as e: log(f'TCP error: {type(e).__name__}: {e}')
+    except asyncio.CancelledError:
+        close_reason='server task cancelled'
+        raise
+    except Exception as e:
+        close_reason=f'{type(e).__name__}: {e}'
+        log(f'TCP error: {close_reason}')
     finally:
-        clients.discard(writer); writer.close(); log('设备断开')
+        elapsed=time.monotonic()-connected_at
+        clients.discard(writer)
+        writer.close()
+        log(f'设备断开 ip={ip} duration={elapsed:.1f}s reason={close_reason} remaining_clients={len(clients)}')
 async def send(k,v):
     data=json.dumps({'k':[k],'v':[v]},separators=(',',':')).encode()
     for w in list(clients):
@@ -126,7 +139,11 @@ async def command(r):
     d=await r.json(); k=int(d['k']); v=d.get('v',0)
     if k==10: v=int(time.time())
     elif k==182: v=int(bool(v))
-    elif k in (166,170): v=max(0,min(100,int(v)))
+    elif k in (166,170):
+        try:
+            if v is None: raise ValueError('missing volume')
+            v=max(0,min(100,int(v)))
+        except (TypeError,ValueError): raise web.HTTPBadRequest(text='Volume must be an integer from 0 to 100')
     elif k in (9,165,169,181): v=0
     else: raise web.HTTPBadRequest()
     return web.json_response(await exchange(k,v))
