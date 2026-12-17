@@ -1,6 +1,94 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROOME 私有云</title><style>body{font:16px system-ui;background:#f3f5f8;color:#182333;max-width:720px;margin:30px auto;padding:16px}section{background:white;padding:20px;border-radius:14px;margin:12px 0}button{padding:10px 16px;margin:4px;border:0;border-radius:8px;background:#245b91;color:white}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto}input{width:55%}</style><h1>ROOME 私有云 <small>V0.4</small></h1><section><b id="state">正在连接</b><p id="msg"></p><button onclick="cmd(10)">校准时间</button><button onclick="cmd(9)">读取时间</button><button onclick="cmd(182,true)">开灯</button><button onclick="cmd(182,false)">关灯</button><p>灯光亮度 <input id="lamp" type="range" min="0" max="100" value="50"><button onclick="cmd(170,+lamp.value)">应用</button></p><p>屏幕对比度 <input id="screen" type="range" min="0" max="100" value="3"><button onclick="cmd(166,+screen.value)">应用</button></p></section><section><h2>闹钟协议联调</h2><p>闹钟编号及参数封装尚未实测。先读取，确认返回值后再设置。此处不表示已同步的闹钟状态。</p><label>闹钟 <select id="alarm"><option value="1">1</option><option value="2">2</option></select></label> <select id="field"></select><button onclick="alarmRead()">试读</button><p>原始参数 JSON <input id="payload" value="1"><button onclick="alarmWrite()">试写</button></p><p>试读采用闹钟编号作为参数；试写必须手工填写完整参数，不会自动覆盖配置。</p><pre id="alarmResult"></pre></section><section><h2>自定义铃声库</h2><p>上传后保存在 NAS；点击发送下载才会尝试写入小易。151–199 为实验编号，不覆盖已知原厂 141–150。</p><input id="musicId" type="number" min="151" max="199" value="151"><input id="musicFile" type="file" accept=".mp3,audio/mpeg"><button onclick="uploadMusic()">上传 MP3</button><div id="musicList"></div><pre id="musicResult"></pre><p>设置铃声：先读取 205，确认音乐配置的完整结构，再通过下方 206 联调。暂不自动合并配置。</p></section><section><h2>协议调试</h2><select id="labK"><option>205</option><option>206</option><option>202</option><option>210</option><option>213</option><option>214</option></select><input id="labV" value="0"><button onclick="rawLab()">发送</button><pre id="labResult"></pre></section><section><h2>通信日志</h2><pre id="logs"></pre></section><script>async function cmd(k,v=0){try{let r=await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k,v})});msg.textContent=r.ok?describe(await r.json()):await r.text()}catch(e){msg.textContent=e}}async function refresh(){try{let s=await(await fetch('/status')).json();state.textContent=s.online?'设备 TCP 已连接':'设备未连接';logs.textContent=s.logs.join('\n')}catch(e){state.textContent='后台不可达'}}refresh();setInterval(refresh,2000)
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROOME 私有云</title><style>body{font:16px system-ui;background:#f3f5f8;color:#182333;max-width:720px;margin:30px auto;padding:16px}section{background:white;padding:20px;border-radius:14px;margin:12px 0}button{padding:10px 16px;margin:4px;border:0;border-radius:8px;background:#245b91;color:white}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto}input{width:55%}.alarm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:15px 0}.alarm-item{border:1px solid #e0e5ec;border-radius:10px;padding:10px}.alarm-item label{display:block;margin-bottom:6px}.alarm-item input,.alarm-item select{box-sizing:border-box;width:100%;padding:7px}.alarm-item small{display:block;color:#667;margin-top:5px}details{margin-top:15px}summary{cursor:pointer}</style><h1>ROOME 私有云 <small>V0.5 闹钟验证版</small></h1><section><b id="state">正在连接</b><p id="msg"></p><button onclick="cmd(10)">校准时间</button><button onclick="cmd(9)">读取时间</button><button onclick="cmd(182,true)">开灯</button><button onclick="cmd(182,false)">关灯</button><p>灯光亮度 <input id="lamp" type="range" min="0" max="100" value="50"><button onclick="cmd(170,+lamp.value)">应用</button></p><p>屏幕对比度 <input id="screen" type="range" min="0" max="100" value="3"><button onclick="cmd(166,+screen.value)">应用</button></p></section><section><h2>闹钟管理 <small>协议验证版</small></h2>
+<p>选择闹钟后可读取单项参数、修改并发送到设备。原厂参数封装仍在验证中：设备返回 c:200 仅代表已应答，不代表已保存；请以小易实际表现为准。</p>
+<label>闹钟 <select id="alarm"><option value="1">闹钟 1</option><option value="2">闹钟 2</option></select></label>
+<button onclick="alarmReadAll()">读取全部参数</button>
+<div id="alarmEditor" class="alarm-grid"></div>
+<p><button onclick="alarmSave()">发送修改的参数</button> <button onclick="alarmReadAll()">重新读取</button></p>
+<p id="alarmHint">读取结果只作为设备回复展示，不能自动判定为真实闹钟状态。修改前请先读取。</p>
+<pre id="alarmResult"></pre>
+<details><summary>高级：原始闹钟指令</summary><p>用于确认原厂协议，不建议直接修改未知字段。</p><label>参数 <select id="field"></select></label><button onclick="alarmRead()">试读</button><p>原始 JSON <input id="payload" value="1"><button onclick="alarmWrite()">试写</button></p></details>
+</section><section><h2>自定义铃声库</h2><p>上传后保存在 NAS；点击发送下载才会尝试写入小易。151–199 为实验编号，不覆盖已知原厂 141–150。</p><input id="musicId" type="number" min="151" max="199" value="151"><input id="musicFile" type="file" accept=".mp3,audio/mpeg"><button onclick="uploadMusic()">上传 MP3</button><div id="musicList"></div><pre id="musicResult"></pre><p>设置铃声：先读取 205，确认音乐配置的完整结构，再通过下方 206 联调。暂不自动合并配置。</p></section><section><h2>协议调试</h2><select id="labK"><option>205</option><option>206</option><option>202</option><option>210</option><option>213</option><option>214</option></select><input id="labV" value="0"><button onclick="rawLab()">发送</button><pre id="labResult"></pre></section><section><h2>通信日志</h2><pre id="logs"></pre></section><script>async function cmd(k,v=0){try{let r=await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k,v})});msg.textContent=r.ok?describe(await r.json()):await r.text()}catch(e){msg.textContent=e}}async function refresh(){try{let s=await(await fetch('/status')).json();state.textContent=s.online?'设备 TCP 已连接':'设备未连接';logs.textContent=s.logs.join('\n')}catch(e){state.textContent='后台不可达'}}refresh();setInterval(refresh,2000)
 const fields=['启用','小时','分钟','唤醒音乐模式','音量','唤醒灯光','亮度','智能唤醒','贪睡','睡眠提醒启用','睡眠提醒小时','睡眠提醒分钟','睡眠提醒灯光','睡眠提醒音量','重复周期'];
+const alarmDefs=[
+{label:'启用闹钟',type:'select',options:[[0,'关闭'],[1,'开启']]},
+{label:'小时',type:'number',min:0,max:23},
+{label:'分钟',type:'number',min:0,max:59},
+{label:'铃声模式',type:'number',min:0,max:9},
+{label:'闹钟音量',type:'number',min:0,max:100},
+{label:'唤醒灯光',type:'select',options:[[0,'关闭'],[1,'开启']]},
+{label:'唤醒亮度',type:'number',min:0,max:100},
+{label:'智能唤醒',type:'select',options:[[0,'关闭'],[1,'开启']]},
+{label:'贪睡分钟',type:'number',min:0,max:60},
+{label:'睡眠提醒',type:'select',options:[[0,'关闭'],[1,'开启']]},
+{label:'睡眠提醒小时',type:'number',min:0,max:23},
+{label:'睡眠提醒分钟',type:'number',min:0,max:59},
+{label:'睡眠提醒灯光',type:'select',options:[[0,'关闭'],[1,'开启']]},
+{label:'睡眠提醒音量',type:'number',min:0,max:100},
+{label:'重复周期（原始值）',type:'number',min:0,max:255}
+];
 fields.forEach((name,i)=>field.add(new Option(name,103+i*2)));
+let alarmSnapshot=null,alarmNumber=null;
+function renderAlarm(){
+alarmEditor.replaceChildren();
+alarmDefs.forEach((d,i)=>{
+let box=document.createElement('div');box.className='alarm-item';
+let lab=document.createElement('label');lab.textContent=d.label;box.append(lab);
+let inp=document.createElement(d.type==='select'?'select':'input');inp.id='af'+i;
+if(d.type==='select'){for(const [v,t] of d.options)inp.add(new Option(t,v))}
+else{inp.type='number';inp.min=d.min;inp.max=d.max;inp.step=1}
+inp.disabled=true;box.append(inp);
+let note=document.createElement('small');note.id='an'+i;note.textContent='尚未读取';box.append(note);
+alarmEditor.append(box);
+});
+}
+renderAlarm();
+alarm.onchange=()=>{alarmSnapshot=null;alarmNumber=null;renderAlarm();alarmResult.textContent='已切换闹钟，请重新读取';};
+function parseAlarmReply(result,index,requested){
+const x=result.reply;
+if(!x||x.c!==200||!Array.isArray(x.v)||x.v.length!==1||!Number.isInteger(x.v[0]))return null;
+const n=x.v[0];
+// A value identical to the alarm number may simply be an echoed request.
+// Never treat this as verified device state.
+if(n===requested)return null;
+const d=alarmDefs[index];if(d.type==='select'&&!d.options.some(([v])=>v===n))return null;
+if(d.type==='number'&&(n<d.min||n>d.max))return null;
+return n;
+}
+async function alarmReadAll(){
+const n=+alarm.value;alarmNumber=n;alarmSnapshot=Array(15).fill(null);
+alarmResult.textContent='正在逐项读取（约需数秒）…';
+for(let i=0;i<15;i++){
+const inp=document.getElementById('af'+i),note=document.getElementById('an'+i);
+inp.disabled=true;note.textContent='读取中…';
+try{
+const result=await labCall(103+i*2,n);
+const v=parseAlarmReply(result,i,n);
+if(v===null){note.textContent='回复 '+JSON.stringify(result.reply||null)+'；未确认参数含义';}
+else{inp.value=v;inp.disabled=false;alarmSnapshot[i]=v;note.textContent='候选读取值 '+v+'（未验证）';}
+}catch(e){note.textContent='读取失败：'+e.message}
+}
+alarmResult.textContent='读取结束。无法识别的字段保持禁用，避免误写。';
+}
+async function alarmSave(){
+if(alarmNumber!==+alarm.value||!alarmSnapshot){alarmResult.textContent='请先读取当前闹钟';return}
+const changes=[];
+for(let i=0;i<15;i++){
+let inp=document.getElementById('af'+i);if(inp.disabled)continue;
+let v=Number(inp.value),d=alarmDefs[i];
+if(!Number.isInteger(v)||d.type==='number'&&(v<d.min||v>d.max)){alarmResult.textContent=d.label+'超出范围';return}
+if(v!==alarmSnapshot[i])changes.push({i,v});
+}
+if(!changes.length){alarmResult.textContent='没有可发送的修改；无法识别的字段不能在此直接修改';return}
+if(!confirm('将发送 '+changes.length+' 个实验性闹钟设置指令。协议封装未验证，可能不生效或修改错误参数，是否继续？'))return;
+let lines=[];
+for(const {i,v} of changes){
+try{
+const result=await labCall(104+i*2,v,true);
+lines.push(alarmDefs[i].label+' → '+v+': '+describe(result));
+}catch(e){lines.push(alarmDefs[i].label+': '+e.message)}
+}
+alarmResult.textContent=lines.join('\n')+'\n设备已回复不等于已保存。请在设备上核对。';
+}
 function describe(x){return x.reply?'设备回复 '+JSON.stringify(x.reply):'已发送，未收到确认（5秒）'}
 async function labCall(k,v,confirmWrite=false){let r=await fetch('/lab',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k,v,confirm:confirmWrite})});if(!r.ok)throw Error(await r.text());return await r.json()}
 async function alarmRead(){try{alarmResult.textContent=describe(await labCall(+field.value,+alarm.value))}catch(e){alarmResult.textContent=e.message}}
