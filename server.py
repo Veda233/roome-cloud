@@ -1,6 +1,8 @@
-import asyncio, json, ssl, os, time, collections, logging, subprocess, ipaddress
+import asyncio, json, ssl, os, time, collections, logging, subprocess, ipaddress, secrets
 from pathlib import Path
 from aiohttp import web
+from ringtone import Ringtones
+from alarm import Alarms
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(message)s')
 IP=str(ipaddress.IPv4Address(os.getenv('ROOME_IP','192.168.50.236')))
 DEVICE=str(ipaddress.IPv4Address(os.getenv('DEVICE_IP','192.168.50.24')))
@@ -75,8 +77,14 @@ async def tcp(reader,writer):
                         for k in keys:
                             if isinstance(k,int):
                                 last_reply[k]=safe
-                                pending=reply_waiters.get(k)
-                                if pending and not pending.done(): pending.set_result(safe)
+                        if all(type(k) is int for k in keys):
+                            pending=reply_waiters.get(tuple(keys))
+                            if pending:
+                                future,src,sn,target=pending
+                                if (not future.done() and (target is None or target is writer)
+                                    and (src is None or obj.get('src')==src)
+                                    and (sn is None or obj.get('sn')==sn)):
+                                    future.set_result(safe)
     except asyncio.CancelledError:
         close_reason='server task cancelled'
         raise
@@ -88,29 +96,44 @@ async def tcp(reader,writer):
         clients.discard(writer)
         writer.close()
         log(f'设备断开 ip={ip} duration={elapsed:.1f}s reason={close_reason} remaining_clients={len(clients)}')
-async def send(k,v):
-    data=json.dumps({'k':[k],'v':[v]},separators=(',',':')).encode()
-    for w in list(clients):
+async def send_packet(packet, target=None):
+    data=json.dumps(packet,separators=(',',':')).encode()
+    for w in ([target] if target is not None else list(clients)):
         try: w.write(data); await w.drain(); log('TX '+data.decode())
         except ConnectionError: clients.discard(w)
 def same_origin(r):
     if r.headers.get('Origin') != f'{r.scheme}://{r.host}': raise web.HTTPForbidden()
-async def exchange(k,v):
+async def exchange_packet(packet, strict=False):
     async with command_lock:
-        if not clients: raise web.HTTPServiceUnavailable(text='设备未连接')
+        if not clients or (strict and len(clients)!=1):
+            raise web.HTTPServiceUnavailable(text='设备未连接或设备连接不唯一')
+        packet=dict(packet)
+        target=next(iter(clients)) if strict else None
+        # HI_Conn_HandleRecv reuses the input JSON when replying; echo sn for correlation.
+        if strict: packet['sn']=secrets.token_hex(8)
+        keys=tuple(packet['k'])
         future=asyncio.get_running_loop().create_future()
-        reply_waiters[k]=future
+        reply_waiters[keys]=(future,packet.get('src'),packet.get('sn'),target)
         try:
-            await send(k,v)
-            try: return {'sent':True,'reply':await asyncio.wait_for(future,5)}
-            except asyncio.TimeoutError: return {'sent':True,'reply':None}
-        finally: reply_waiters.pop(k,None)
+            await send_packet(packet,target)
+            try: return await asyncio.wait_for(future,5)
+            except asyncio.TimeoutError: return None
+        finally: reply_waiters.pop(keys,None)
+async def exchange(k,v):
+    return {'sent':True,'reply':await exchange_packet({'k':[k],'v':[v]})}
+async def exchange_alarm(packet):
+    return await exchange_packet(packet,strict=True)
 async def lab(r):
     same_origin(r)
     d=await r.json(); k=d.get('k'); v=d.get('v')
     if type(k) is not int or k not in ALARM_READ|ALARM_WRITE|{202,205,206,210,213,214}: raise web.HTTPBadRequest(text='Unsupported command')
-    if k in ALARM_WRITE|{206,210,202,214} and d.get('confirm') is not True: raise web.HTTPBadRequest(text='Explicit confirmation required')
+    if k in ALARM_READ|ALARM_WRITE: raise web.HTTPBadRequest(text='请使用闹钟管理接口（需要 102 和 src）')
+    if k in {206,210,202,214} and d.get('confirm') is not True: raise web.HTTPBadRequest(text='Explicit confirmation required')
     if len(json.dumps(v).encode())>8192: raise web.HTTPBadRequest(text='Payload too large')
+    if k in (205,206) and 'ringtones' in r.app:
+        async with r.app['ringtones'].lock:
+            if k==206: r.app['ringtones'].check_idle()
+            return web.json_response(await exchange(k,v))
     return web.json_response(await exchange(k,v))
 async def music_list(r):
     return web.json_response([{'id':int(p.stem),'size':p.stat().st_size,'url':f'http://{IP}:28688/music/{p.name}'} for p in sorted(MUSIC.glob('*.mp3')) if p.stem.isdigit()])
@@ -148,7 +171,7 @@ async def command(r):
     elif k in (9,165,169,181): v=0
     else: raise web.HTTPBadRequest()
     return web.json_response(await exchange(k,v))
-async def status(r): return web.json_response({'online':len(clients),'logs':list(logs),'last_heartbeat':last_heartbeat,'last_reply':last_reply,'version':'0.4'})
+async def status(r): return web.json_response({'online':len(clients),'logs':list(logs),'last_heartbeat':last_heartbeat,'last_reply':last_reply,'version':'0.6'})
 async def index(r): return web.FileResponse('/srv/index.html')
 async def main():
     os.makedirs('/data',exist_ok=True)
@@ -183,7 +206,7 @@ async def main():
     dns=await asyncio.create_subprocess_exec('/usr/local/bin/coredns','-conf','/tmp/Corefile')
     try:
         a=web.Application(); a.router.add_route('*','/authDevice',auth); ar=web.AppRunner(a,access_log=None); await ar.setup(); await web.TCPSite(ar,IP,443,ssl_context=ctx).start()
-        b=web.Application(client_max_size=5*1024*1024); b.router.add_get('/',index); b.router.add_get('/status',status); b.router.add_post('/command',command); b.router.add_post('/lab',lab); b.router.add_get('/music',music_list); b.router.add_post('/music',music_upload); b.router.add_get('/music/{id}.mp3',music_file); br=web.AppRunner(b,access_log=None); await br.setup(); await web.TCPSite(br,IP,28688).start()
+        b=web.Application(client_max_size=5*1024*1024); b.router.add_get('/',index); b.router.add_get('/status',status); b.router.add_post('/command',command); b.router.add_post('/lab',lab); b.router.add_get('/music',music_list); b.router.add_post('/music',music_upload); b.router.add_get('/music/{id}.mp3',music_file); b['ringtones']=Ringtones(IP,exchange,same_origin,allowed,clients); b['ringtones'].routes(b); Alarms(exchange_alarm,allowed,same_origin,clients).routes(b); br=web.AppRunner(b,access_log=None); await br.setup(); await web.TCPSite(br,IP,28688).start()
         s=await asyncio.start_server(tcp,IP,9898); log('服务启动')
         async with s:
             code=await dns.wait()

@@ -1,100 +1,157 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROOME 私有云</title><style>body{font:16px system-ui;background:#f3f5f8;color:#182333;max-width:720px;margin:30px auto;padding:16px}section{background:white;padding:20px;border-radius:14px;margin:12px 0}button{padding:10px 16px;margin:4px;border:0;border-radius:8px;background:#245b91;color:white}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto}input{width:55%}.alarm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:15px 0}.alarm-item{border:1px solid #e0e5ec;border-radius:10px;padding:10px}.alarm-item label{display:block;margin-bottom:6px}.alarm-item input,.alarm-item select{box-sizing:border-box;width:100%;padding:7px}.alarm-item small{display:block;color:#667;margin-top:5px}details{margin-top:15px}summary{cursor:pointer}</style><h1>ROOME 私有云 <small>V0.5 闹钟验证版</small></h1><section><b id="state">正在连接</b><p id="msg"></p><button onclick="cmd(10)">校准时间</button><button onclick="cmd(9)">读取时间</button><button onclick="cmd(182,true)">开灯</button><button onclick="cmd(182,false)">关灯</button><p>灯光亮度 <input id="lamp" type="range" min="0" max="100" value="50"><button onclick="cmd(170,+lamp.value)">应用</button></p><p>屏幕对比度 <input id="screen" type="range" min="0" max="100" value="3"><button onclick="cmd(166,+screen.value)">应用</button></p></section><section><h2>闹钟管理 <small>协议验证版</small></h2>
-<p>选择闹钟后可读取单项参数、修改并发送到设备。原厂参数封装仍在验证中：设备返回 c:200 仅代表已应答，不代表已保存；请以小易实际表现为准。</p>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROOME 私有云</title><style>body{font:16px system-ui;background:#f3f5f8;color:#182333;max-width:720px;margin:30px auto;padding:16px}section{background:white;padding:20px;border-radius:14px;margin:12px 0}button{padding:10px 16px;margin:4px;border:0;border-radius:8px;background:#245b91;color:white}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto}input{width:55%}.alarm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:15px 0}.alarm-item{border:1px solid #e0e5ec;border-radius:10px;padding:10px}.alarm-item label{display:block;margin-bottom:6px}.alarm-item input,.alarm-item select{box-sizing:border-box;width:100%;padding:7px}.alarm-item small{display:block;color:#667;margin-top:5px}details{margin-top:15px}.alarm-item input[type=checkbox]{width:auto;margin-right:5px}#weekdays{display:flex;flex-wrap:wrap;gap:8px}#weekdays label{display:inline-flex;align-items:center;padding:7px;border:1px solid #d7e0e8;border-radius:7px}.alarm-item input[type=range]{padding:0}button:disabled{opacity:.45;cursor:not-allowed}summary{cursor:pointer}</style><h1>ROOME 私有云 <small>V0.6 本机铃声管理</small></h1><section><b id="state">正在连接</b><p id="msg"></p><button onclick="cmd(10)">校准时间</button><button onclick="cmd(9)">读取时间</button><button onclick="cmd(182,true)">开灯</button><button onclick="cmd(182,false)">关灯</button><p>灯光亮度 <input id="lamp" type="range" min="0" max="100" value="50"><button onclick="cmd(170,+lamp.value)">应用</button></p><p>屏幕对比度 <input id="screen" type="range" min="0" max="100" value="3"><button onclick="cmd(166,+screen.value)">应用</button></p></section><section><h2>闹钟管理</h2>
 <label>闹钟 <select id="alarm"><option value="1">闹钟 1</option><option value="2">闹钟 2</option></select></label>
-<button onclick="alarmReadAll()">读取全部参数</button>
-<div id="alarmEditor" class="alarm-grid"></div>
-<p><button onclick="alarmSave()">发送修改的参数</button> <button onclick="alarmReadAll()">重新读取</button></p>
-<p id="alarmHint">读取结果只作为设备回复展示，不能自动判定为真实闹钟状态。修改前请先读取。</p>
-<pre id="alarmResult"></pre>
-<details><summary>高级：原始闹钟指令</summary><p>用于确认原厂协议，不建议直接修改未知字段。</p><label>参数 <select id="field"></select></label><button onclick="alarmRead()">试读</button><p>原始 JSON <input id="payload" value="1"><button onclick="alarmWrite()">试写</button></p></details>
-</section><section><h2>自定义铃声库</h2><p>上传后保存在 NAS；点击发送下载才会尝试写入小易。151–199 为实验编号，不覆盖已知原厂 141–150。</p><input id="musicId" type="number" min="151" max="199" value="151"><input id="musicFile" type="file" accept=".mp3,audio/mpeg"><button onclick="uploadMusic()">上传 MP3</button><div id="musicList"></div><pre id="musicResult"></pre><p>设置铃声：先读取 205，确认音乐配置的完整结构，再通过下方 206 联调。暂不自动合并配置。</p></section><section><h2>协议调试</h2><select id="labK"><option>205</option><option>206</option><option>202</option><option>210</option><option>213</option><option>214</option></select><input id="labV" value="0"><button onclick="rawLab()">发送</button><pre id="labResult"></pre></section><section><h2>通信日志</h2><pre id="logs"></pre></section><script>async function cmd(k,v=0){try{let r=await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k,v})});msg.textContent=r.ok?describe(await r.json()):await r.text()}catch(e){msg.textContent=e}}async function refresh(){try{let s=await(await fetch('/status')).json();state.textContent=s.online?'设备 TCP 已连接':'设备未连接';logs.textContent=s.logs.join('\n')}catch(e){state.textContent='后台不可达'}}refresh();setInterval(refresh,2000)
-const fields=['启用','小时','分钟','唤醒音乐模式','音量','唤醒灯光','亮度','智能唤醒','贪睡','睡眠提醒启用','睡眠提醒小时','睡眠提醒分钟','睡眠提醒灯光','睡眠提醒音量','重复周期'];
-const alarmDefs=[
-{label:'启用闹钟',type:'select',options:[[0,'关闭'],[1,'开启']]},
-{label:'小时',type:'number',min:0,max:23},
-{label:'分钟',type:'number',min:0,max:59},
-{label:'铃声模式',type:'number',min:0,max:9},
-{label:'闹钟音量',type:'number',min:0,max:100},
-{label:'唤醒灯光',type:'select',options:[[0,'关闭'],[1,'开启']]},
-{label:'唤醒亮度',type:'number',min:0,max:100},
-{label:'智能唤醒',type:'select',options:[[0,'关闭'],[1,'开启']]},
-{label:'贪睡分钟',type:'number',min:0,max:60},
-{label:'睡眠提醒',type:'select',options:[[0,'关闭'],[1,'开启']]},
-{label:'睡眠提醒小时',type:'number',min:0,max:23},
-{label:'睡眠提醒分钟',type:'number',min:0,max:59},
-{label:'睡眠提醒灯光',type:'select',options:[[0,'关闭'],[1,'开启']]},
-{label:'睡眠提醒音量',type:'number',min:0,max:100},
-{label:'重复周期（原始值）',type:'number',min:0,max:255}
-];
-fields.forEach((name,i)=>field.add(new Option(name,103+i*2)));
-let alarmSnapshot=null,alarmNumber=null;
-function renderAlarm(){
-alarmEditor.replaceChildren();
-alarmDefs.forEach((d,i)=>{
-let box=document.createElement('div');box.className='alarm-item';
-let lab=document.createElement('label');lab.textContent=d.label;box.append(lab);
-let inp=document.createElement(d.type==='select'?'select':'input');inp.id='af'+i;
-if(d.type==='select'){for(const [v,t] of d.options)inp.add(new Option(t,v))}
-else{inp.type='number';inp.min=d.min;inp.max=d.max;inp.step=1}
-inp.disabled=true;box.append(inp);
-let note=document.createElement('small');note.id='an'+i;note.textContent='尚未读取';box.append(note);
-alarmEditor.append(box);
-});
+<button id="alarmLoad" onclick="alarmReadAll()">读取设备设置</button>
+<div id="alarmEditor" class="alarm-grid">
+  <div class="alarm-item"><label><input type="checkbox" id="wakeOn" disabled> 启用闹钟</label><label for="wakeTime">响铃时间</label><input type="time" id="wakeTime" disabled></div>
+  <div class="alarm-item"><label for="wakeVol">闹钟音量 <output id="wakeVolText"></output></label><input type="range" id="wakeVol" min="0" max="100" step="1" disabled oninput="wakeVolText.textContent=this.value"><small>设备自身的闹钟音量，保留原厂渐强行为。</small></div>
+  <div class="alarm-item" style="grid-column:1/-1"><label>重复日期</label><div id="weekdays"></div><div><button type="button" onclick="chooseDays(254)" disabled data-preset>每天</button><button type="button" onclick="chooseDays(62)" disabled data-preset>工作日</button><button type="button" onclick="chooseDays(192)" disabled data-preset>周末</button></div><small>日期选择基于固件位掩码；不提供尚未验证的仅一次模式。</small></div>
+  <div class="alarm-item"><label for="snooze">贪睡（分钟）</label><input id="snooze" type="number" min="0" max="60" step="1" disabled></div>
+  <div class="alarm-item"><label><input type="checkbox" id="wakeLight" disabled> 唤醒灯光</label><label for="wakeBright">亮度</label><input id="wakeBright" type="number" min="0" max="100" step="1" disabled><label><input type="checkbox" id="wakeAI" disabled> 智能唤醒</label></div>
+  <div class="alarm-item" style="grid-column:1/-1"><details><summary>睡眠提醒</summary><label><input type="checkbox" id="sleepOn" disabled> 启用睡眠提醒</label><label for="sleepTime">提醒时间</label><input type="time" id="sleepTime" disabled><label><input type="checkbox" id="sleepLight" disabled> 提醒灯光</label><label for="sleepVol">提醒音量</label><input id="sleepVol" type="number" min="0" max="100" disabled></details></div>
+</div>
+<p><button id="alarmApply" onclick="alarmSave()" disabled>保存闹钟设置</button></p>
+<p id="alarmHint">首次测试请先读取，与小易机身时间和音量核对后再保存。铃声在下方单独选择。</p>
+<p id="alarmResult" role="status"></p>
+</section><section><h2>小易本机铃声管理</h2>
+<p id="rtAgent">尚未读取</p>
+<button onclick="refreshRingtones()">读取设备铃声</button>
+<button onclick="setupRingtones()">获取一次性助手启动命令</button>
+<pre id="rtSetup" hidden></pre>
+<p>选择闹钟铃声（原厂 141–150 保留）</p>
+<div class="alarm-grid"><div class="alarm-item"><label for="rtA1">闹钟 1</label><select id="rtA1" disabled></select><button onclick="saveRingtone(1)">应用</button></div><div class="alarm-item"><label for="rtA2">闹钟 2</label><select id="rtA2" disabled></select><button onclick="saveRingtone(2)">应用</button></div></div>
+<p><input id="rtFile" type="file" accept=".mp3,audio/mpeg"><button id="rtUpload" onclick="uploadRingtone()" disabled>上传到小易</button></p>
+<div id="rtList"></div><p id="rtMessage" role="status"></p><p id="rtJob" role="status"></p>
+<details><summary>旧版 210 下载测试</summary><p>仅用于已验证的实验编号 151–199，不会自动登记铃声。</p><input id="musicId" type="number" min="151" max="199" value="151"><input id="musicFile" type="file" accept=".mp3,audio/mpeg"><button onclick="uploadMusic()">上传 MP3</button><div id="musicList"></div><pre id="musicResult"></pre></details>
+</section><section><h2>协议调试</h2><select id="labK"><option>205</option><option>206</option><option>202</option><option>210</option><option>213</option><option>214</option></select><input id="labV" value="0"><button onclick="rawLab()">发送</button><pre id="labResult"></pre></section><section><h2>通信日志</h2><pre id="logs"></pre></section><script>async function cmd(k,v=0){try{let r=await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k,v})});msg.textContent=r.ok?describe(await r.json()):await r.text()}catch(e){msg.textContent=e}}async function refresh(){try{let s=await(await fetch('/status')).json();state.textContent=s.online?'设备 TCP 已连接':'设备未连接';logs.textContent=s.logs.join('\n')}catch(e){state.textContent='后台不可达'}}refresh();setInterval(refresh,2000)
+const weekdayDefs=[[2,'周一'],[4,'周二'],[8,'周三'],[16,'周四'],[32,'周五'],[64,'周六'],[128,'周日']];
+let alarmSnapshot=null,alarmNumber=null,alarmBusy=false;
+const fieldIds=['wakeOn','wakeTime','wakeVol','snooze','wakeLight','wakeBright','wakeAI','sleepOn','sleepTime','sleepLight','sleepVol'];
+for(const [bit,label] of weekdayDefs){
+  const lab=document.createElement('label'),el=document.createElement('input');el.type='checkbox';el.id='day'+bit;el.disabled=true;lab.append(el,label);byId('weekdays').append(lab);
 }
-renderAlarm();
-alarm.onchange=()=>{alarmSnapshot=null;alarmNumber=null;renderAlarm();alarmResult.textContent='已切换闹钟，请重新读取';};
-function parseAlarmReply(result,index,requested){
-const x=result.reply;
-if(!x||x.c!==200||!Array.isArray(x.v)||x.v.length!==1||!Number.isInteger(x.v[0]))return null;
-const n=x.v[0];
-// A value identical to the alarm number may simply be an echoed request.
-// Never treat this as verified device state.
-if(n===requested)return null;
-const d=alarmDefs[index];if(d.type==='select'&&!d.options.some(([v])=>v===n))return null;
-if(d.type==='number'&&(n<d.min||n>d.max))return null;
-return n;
+function alarmControls(enabled){
+  for(const id of fieldIds)byId(id).disabled=!enabled;
+  for(const [bit] of weekdayDefs)byId('day'+bit).disabled=!enabled;
+  for(const b of document.querySelectorAll('[data-preset]'))b.disabled=!enabled;
+  byId('alarmApply').disabled=!enabled;
+  byId('alarmLoad').disabled=alarmBusy;byId('alarm').disabled=alarmBusy;
 }
+function chooseDays(mask){if(!alarmSnapshot||alarmBusy)return;for(const [bit] of weekdayDefs)byId('day'+bit).checked=!!(mask&bit)}
+function timeValue(h,m){return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0')}
+function fillAlarm(v,n){
+  const bounds={wakeup_on:[0,1],wakeup_hour:[0,23],wakeup_min:[0,59],wakeup_volume:[0,100],wakeup_light_on:[0,1],wakeup_brightness:[0,100],wakeup_ai:[0,1],snooze:[0,60],sleep_on:[0,1],sleep_hour:[0,23],sleep_min:[0,59],sleep_light_on:[0,1],sleep_volume:[0,100],repeat:[0,255]};
+  if(!v||Object.entries(bounds).some(([k,[lo,hi]])=>!Number.isInteger(v[k])||v[k]<lo||v[k]>hi))throw Error('设备返回存在未知或超范围参数，拒绝编辑。'+JSON.stringify(v));
+  alarmSnapshot={...v};alarmNumber=n;
+  for(const [id,k] of Object.entries({wakeOn:'wakeup_on',wakeLight:'wakeup_light_on',wakeAI:'wakeup_ai',sleepOn:'sleep_on',sleepLight:'sleep_light_on'}))byId(id).checked=!!v[k];
+  for(const [id,k] of Object.entries({wakeVol:'wakeup_volume',wakeBright:'wakeup_brightness',snooze:'snooze',sleepVol:'sleep_volume'}))byId(id).value=v[k];
+  byId('wakeVolText').textContent=v.wakeup_volume;
+  byId('wakeTime').value=timeValue(v.wakeup_hour,v.wakeup_min);
+  byId('sleepTime').value=timeValue(v.sleep_hour,v.sleep_min);
+  for(const [bit] of weekdayDefs)byId('day'+bit).checked=!!(v.repeat&bit);
+}
+byId('alarm').onchange=()=>{alarmSnapshot=null;alarmNumber=null;alarmControls(false);byId('alarmResult').textContent='已切换闹钟，请读取设备设置。'};
 async function alarmReadAll(){
-const n=+alarm.value;alarmNumber=n;alarmSnapshot=Array(15).fill(null);
-alarmResult.textContent='正在逐项读取（约需数秒）…';
-for(let i=0;i<15;i++){
-const inp=document.getElementById('af'+i),note=document.getElementById('an'+i);
-inp.disabled=true;note.textContent='读取中…';
-try{
-const result=await labCall(103+i*2,n);
-const v=parseAlarmReply(result,i,n);
-if(v===null){note.textContent='回复 '+JSON.stringify(result.reply||null)+'；未确认参数含义';}
-else{inp.value=v;inp.disabled=false;alarmSnapshot[i]=v;note.textContent='候选读取值 '+v+'（未验证）';}
-}catch(e){note.textContent='读取失败：'+e.message}
+  if(alarmBusy)return;const n=+byId('alarm').value;alarmBusy=true;alarmSnapshot=null;alarmControls(false);byId('alarmResult').textContent='正在读取设备…';
+  try{const r=await fetch('/alarms/'+n);if(!r.ok)throw Error(await r.text());const x=await r.json();fillAlarm(x.values,n);byId('alarmResult').textContent='已读取闹钟 '+n+'。请核对机身。'}
+  catch(e){byId('alarmResult').textContent=e.message}
+  finally{alarmBusy=false;alarmControls(!!alarmSnapshot)}
 }
-alarmResult.textContent='读取结束。无法识别的字段保持禁用，避免误写。';
+function editAlarm(){
+  const v={...alarmSnapshot};
+  for(const [id,k] of Object.entries({wakeOn:'wakeup_on',wakeLight:'wakeup_light_on',wakeAI:'wakeup_ai',sleepOn:'sleep_on',sleepLight:'sleep_light_on'}))v[k]=Number(byId(id).checked);
+  for(const [id,k] of Object.entries({wakeVol:'wakeup_volume',wakeBright:'wakeup_brightness',snooze:'snooze',sleepVol:'sleep_volume'})){
+    const el=byId(id);if(el.value===''||!el.checkValidity())throw Error('请填写有效的音量、亮度或贪睡时间');v[k]=Number(el.value);
+  }
+  for(const [id,h,m] of [['wakeTime','wakeup_hour','wakeup_min'],['sleepTime','sleep_hour','sleep_min']]){
+    const t=byId(id).value;if(!/^\d{2}:\d{2}$/.test(t))throw Error('请选择有效时间');[v[h],v[m]]=t.split(':').map(Number);
+  }
+  // Bit zero is not part of the confirmed weekday mapping. Preserve it.
+  v.repeat=weekdayDefs.reduce((m,[bit])=>m|(byId('day'+bit).checked?bit:0),alarmSnapshot.repeat&1);
+  if((v.wakeup_on||v.sleep_on)&&!(v.repeat&254))throw Error('请至少选择一个重复日期');
+  return Object.fromEntries(Object.entries(v).filter(([k,val])=>val!==alarmSnapshot[k]));
 }
 async function alarmSave(){
-if(alarmNumber!==+alarm.value||!alarmSnapshot){alarmResult.textContent='请先读取当前闹钟';return}
-const changes=[];
-for(let i=0;i<15;i++){
-let inp=document.getElementById('af'+i);if(inp.disabled)continue;
-let v=Number(inp.value),d=alarmDefs[i];
-if(!Number.isInteger(v)||d.type==='number'&&(v<d.min||v>d.max)){alarmResult.textContent=d.label+'超出范围';return}
-if(v!==alarmSnapshot[i])changes.push({i,v});
-}
-if(!changes.length){alarmResult.textContent='没有可发送的修改；无法识别的字段不能在此直接修改';return}
-if(!confirm('将发送 '+changes.length+' 个实验性闹钟设置指令。协议封装未验证，可能不生效或修改错误参数，是否继续？'))return;
-let lines=[];
-for(const {i,v} of changes){
-try{
-const result=await labCall(104+i*2,v,true);
-lines.push(alarmDefs[i].label+' → '+v+': '+describe(result));
-}catch(e){lines.push(alarmDefs[i].label+': '+e.message)}
-}
-alarmResult.textContent=lines.join('\n')+'\n设备已回复不等于已保存。请在设备上核对。';
+  if(alarmBusy||!alarmSnapshot||alarmNumber!==+byId('alarm').value)return;
+  let changes;try{changes=editAlarm()}catch(e){byId('alarmResult').textContent=e.message;return}
+  if(!Object.keys(changes).length){byId('alarmResult').textContent='没有修改';return}
+  if(!confirm('保存闹钟 '+alarmNumber+' 的修改并重新读取确认？'))return;
+  const n=alarmNumber,baseline={...alarmSnapshot};alarmBusy=true;alarmControls(false);
+  try{
+    const r=await fetch('/alarms/'+n,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({changes,baseline,confirm:true})});
+    if(!(r.headers.get('Content-Type')||'').includes('application/json'))throw Error(await r.text());
+    const x=await r.json();
+    if(!r.ok||!x.ok){if(x.values)fillAlarm(x.values,n);else alarmSnapshot=null;byId('alarmResult').textContent=x.error||'保存未确认，请重新读取';return}
+    fillAlarm(x.values,n);byId('alarmResult').textContent='保存并回读确认成功'+(x.warning?'（'+x.warning+'）':'');
+  }catch(e){alarmSnapshot=null;byId('alarmResult').textContent=e.message+'；请重新读取设备确认。'}
+  finally{alarmBusy=false;alarmControls(!!alarmSnapshot)}
 }
 function describe(x){return x.reply?'设备回复 '+JSON.stringify(x.reply):'已发送，未收到确认（5秒）'}
 async function labCall(k,v,confirmWrite=false){let r=await fetch('/lab',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k,v,confirm:confirmWrite})});if(!r.ok)throw Error(await r.text());return await r.json()}
-async function alarmRead(){try{alarmResult.textContent=describe(await labCall(+field.value,+alarm.value))}catch(e){alarmResult.textContent=e.message}}
-async function alarmWrite(){try{let v=JSON.parse(payload.value);if(!confirm('实验性设置，可能改变原厂闹钟。确认发送？'))return;alarmResult.textContent=describe(await labCall(+field.value+1,v,true))}catch(e){alarmResult.textContent=e.message}}
 async function rawLab(){try{let k=+labK.value,v=JSON.parse(labV.value),w=![205,213].includes(k);if(w&&!confirm('确认发送实验性指令？'))return;labResult.textContent=describe(await labCall(k,v,w))}catch(e){labResult.textContent=e.message}}
 async function uploadMusic(){try{let f=musicFile.files[0];if(!f)throw Error('请选择 MP3');let r=await fetch('/music?id='+encodeURIComponent(musicId.value),{method:'POST',body:f});if(!r.ok)throw Error(await r.text());musicResult.textContent='已上传 NAS，尚未下载到小易';await listMusic()}catch(e){musicResult.textContent=e.message}}
 async function listMusic(){let files=await(await fetch('/music')).json();musicList.replaceChildren();for(let f of files){let row=document.createElement('p'),a=document.createElement('audio'),b=document.createElement('button');row.append('铃声 '+f.id+' ');a.controls=true;a.preload='none';a.src=f.url;b.textContent='发送下载';b.onclick=async()=>{if(!confirm('确认尝试下载到小易？'))return;try{musicResult.textContent=describe(await labCall(210,[f.url],true))}catch(e){musicResult.textContent=e.message}};row.append(a,b);musicList.append(row)}}
 listMusic().catch(e=>musicResult.textContent=e.message);
+
+let rtState=null, rtWorking=false, rtTimer=null;
+async function rtCall(path,body,method='POST'){
+  const opt=body===undefined?{}:{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
+  const r=await fetch(path,opt);if(!r.ok)throw Error(await r.text());return r.json();
+}
+function byId(id){return document.getElementById(id)}
+async function setupRingtones(){
+  try{const x=await rtCall('/ringtones/setup',{});byId('rtSetup').hidden=false;byId('rtSetup').textContent=x.command+'\n\n在小易终端执行上面一行，保持助手运行。不要公开此命令。';}
+  catch(e){byId('rtMessage').textContent=e.message}
+}
+function rtBusy(){return rtWorking||!!(rtState?.job&&['queued','running'].includes(rtState.job.state))}
+function renderRingtones(){
+  const s=rtState,busy=rtBusy();byId('rtAgent').textContent=s.agent?'文件助手已连接':'文件助手离线；仍可读取、切换已登记铃声';
+  byId('rtUpload').disabled=!s.agent||busy;byId('rtList').replaceChildren();
+  for(let a of [1,2]){
+    const select=byId('rtA'+a),current=s.config['wakeup'+a+'_ring_id'];select.replaceChildren();
+    for(let n=141;n<=150;n++)select.add(new Option('原厂铃声 '+n,n));
+    for(let f of s.files.filter(x=>x.registered&&x.present!==false))select.add(new Option(f.name+' ('+f.id+')',f.id));
+    if(!Array.from(select.options).some(o=>+o.value===current))select.add(new Option('当前 '+current+'（未在可用列表）',current));
+    select.value=current;select.disabled=busy;
+  }
+  for(let f of s.files){
+    const card=document.createElement('div');card.className='alarm-item';
+    const p=document.createElement('p');p.textContent=f.name+' · '+f.id+' · '+(f.used?'使用中':'未使用')+' · '+(f.present===null?'文件未核对':f.present?'设备文件存在':'设备文件缺失')+(f.registered?'':' · 未登记');card.append(p);
+    if(f.preview){const audio=document.createElement('audio');audio.controls=true;audio.preload='none';audio.src='/ringtones/preview/'+f.id+'.mp3';card.append(audio)}
+    const replace=document.createElement('button');replace.textContent='替换 MP3';replace.disabled=busy||!s.agent||!f.present;
+    replace.onclick=()=>{const inp=document.createElement('input');inp.type='file';inp.accept='.mp3,audio/mpeg';inp.onchange=()=>{if(inp.files[0]&&confirm('替换 '+f.id+'？保留原铃声编号和闹钟设定。请确保当前没有响铃。'))sendRingtone(inp.files[0],f.id)};inp.click()};
+    const del=document.createElement('button');del.textContent='删除';del.disabled=busy||!s.agent||!f.present||f.used;del.onclick=()=>deleteRingtone(f.id);
+    card.append(replace,del);byId('rtList').append(card);
+  }
+  byId('rtJob').textContent=s.job?s.job.message+'（'+s.job.ring+'）':'';
+}
+async function refreshRingtones(){
+  try{rtState=await rtCall('/ringtones');renderRingtones();if(rtBusy()&&!rtTimer)rtTimer=setTimeout(()=>{rtTimer=null;refreshRingtones()},2500)}
+  catch(e){byId('rtMessage').textContent=e.message;if(rtBusy()&&!rtTimer)rtTimer=setTimeout(()=>{rtTimer=null;refreshRingtones()},5000)}
+}
+async function saveRingtone(a){
+  const select=byId('rtA'+a);if(!rtState||rtBusy()||select.disabled)return;
+  const n=+select.value;if(!confirm('设置闹钟 '+a+' 的铃声为 '+n+'？'))return;
+  rtWorking=true;try{await rtCall('/ringtones/select',{alarm:a,id:n});byId('rtMessage').textContent='已保存并回读确认';}
+  catch(e){byId('rtMessage').textContent=e.message}finally{rtWorking=false;await refreshRingtones()}
+}
+function mp3Seconds(file){
+  return new Promise(resolve=>{const a=new Audio(),u=URL.createObjectURL(file);let timer;
+    const finish=n=>{clearTimeout(timer);a.removeAttribute('src');URL.revokeObjectURL(u);resolve(n)};
+    a.onloadedmetadata=()=>finish(Number.isFinite(a.duration)?Math.min(86400,Math.ceil(a.duration)):0);
+    a.onerror=()=>finish(0);timer=setTimeout(()=>finish(0),2000);a.preload='metadata';a.src=u;});
+}
+async function uploadRingtone(){const f=byId('rtFile').files[0];if(!f){byId('rtMessage').textContent='请选择 MP3';return}await sendRingtone(f,0)}
+async function sendRingtone(f,replace){
+  if(!rtState?.agent||rtBusy())return;
+  rtWorking=true;byId('rtMessage').textContent='正在准备上传…';
+  try{if(f.size>5*1024*1024)throw Error('MP3 不得超过 5 MiB');const sec=await mp3Seconds(f);
+    const q=new URLSearchParams({replace:String(replace),name:f.name,sec:String(sec)});
+    const r=await fetch('/ringtones/upload?'+q,{method:'POST',body:f});if(!r.ok)throw Error(await r.text());await r.json();
+  }catch(e){byId('rtMessage').textContent=e.message}finally{rtWorking=false;await refreshRingtones()}
+}
+async function deleteRingtone(id){
+  if(rtBusy()||!confirm('永久删除小易本机及 NAS 备份中的自定义铃声 '+id+'？'))return;
+  rtWorking=true;try{await rtCall('/ringtones/delete',{id})}catch(e){byId('rtMessage').textContent=e.message}finally{rtWorking=false;await refreshRingtones()}
+}
+
 </script></html>
