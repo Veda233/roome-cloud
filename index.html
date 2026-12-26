@@ -1,4 +1,7 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROOME 私有云</title><style>body{font:16px system-ui;background:#f3f5f8;color:#182333;max-width:720px;margin:30px auto;padding:16px}section{background:white;padding:20px;border-radius:14px;margin:12px 0}button{padding:10px 16px;margin:4px;border:0;border-radius:8px;background:#245b91;color:white}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto}input{width:55%}.alarm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:15px 0}.alarm-item{border:1px solid #e0e5ec;border-radius:10px;padding:10px}.alarm-item label{display:block;margin-bottom:6px}.alarm-item input,.alarm-item select{box-sizing:border-box;width:100%;padding:7px}.alarm-item small{display:block;color:#667;margin-top:5px}details{margin-top:15px}.alarm-item input[type=checkbox]{width:auto;margin-right:5px}#weekdays{display:flex;flex-wrap:wrap;gap:8px}#weekdays label{display:inline-flex;align-items:center;padding:7px;border:1px solid #d7e0e8;border-radius:7px}.alarm-item input[type=range]{padding:0}button:disabled{opacity:.45;cursor:not-allowed}summary{cursor:pointer}</style><h1>ROOME 私有云 <small>V0.6.1 本机铃声管理</small></h1><section><b id="state">正在连接</b><p id="msg"></p><button onclick="cmd(10)">校准时间</button><button onclick="cmd(9)">读取时间</button><button onclick="cmd(182,true)">开灯</button><button onclick="cmd(182,false)">关灯</button><p>灯光亮度 <input id="lamp" type="range" min="0" max="100" value="50"><button onclick="cmd(170,+lamp.value)">应用</button></p><p>屏幕对比度 <input id="screen" type="range" min="0" max="100" value="3"><button onclick="cmd(166,+screen.value)">应用</button></p></section><section><h2>闹钟管理</h2>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROOME 私有云</title><style>body{font:16px system-ui;background:#f3f5f8;color:#182333;max-width:720px;margin:30px auto;padding:16px}section{background:white;padding:20px;border-radius:14px;margin:12px 0}button{padding:10px 16px;margin:4px;border:0;border-radius:8px;background:#245b91;color:white}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto}input{width:55%}.alarm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:15px 0}.alarm-item{border:1px solid #e0e5ec;border-radius:10px;padding:10px}.alarm-item label{display:block;margin-bottom:6px}.alarm-item input,.alarm-item select{box-sizing:border-box;width:100%;padding:7px}.alarm-item small{display:block;color:#667;margin-top:5px}details{margin-top:15px}.alarm-item input[type=checkbox]{width:auto;margin-right:5px}#weekdays{display:flex;flex-wrap:wrap;gap:8px}#weekdays label{display:inline-flex;align-items:center;padding:7px;border:1px solid #d7e0e8;border-radius:7px}.alarm-item input[type=range]{padding:0}button:disabled{opacity:.45;cursor:not-allowed}summary{cursor:pointer}</style><h1>ROOME 私有云 <small>V0.6.2 设备控制</small></h1><section><b id="state">正在连接</b><p id="msg"></p><button onclick="cmd(10)">校准时间</button><button onclick="cmd(9)">读取时间</button><button onclick="cmd(182,true)">开灯</button><button onclick="cmd(182,false)">关灯</button><p>灯光亮度 <input id="lamp" type="range" min="0" max="100" value="50"><button onclick="cmd(170,+lamp.value)">应用</button></p><p><label for="screenMode">屏幕亮度／对比度</label> <select id="screenMode" disabled>
+<option value="">尚未读取</option><option value="auto">自动</option><option value="1">25%（1档）</option><option value="2">50%（2档）</option><option value="3">75%（3档）</option><option value="4">100%（4档）</option></select><button id="screenApply" onclick="applyScreen()" disabled>应用</button></p>
+<p><label for="sysVol">设备音量 <output id="sysVolText">—</output></label> <input id="sysVol" type="range" min="0" max="100" value="0" disabled oninput="byId('sysVolText').textContent=this.value+'%'"><button id="volApply" onclick="applyVolume()" disabled>应用</button></p>
+<button id="controlRead" onclick="readDeviceControls()">读取屏幕与音量</button><p id="controlMsg" role="status"></p></section><section><h2>闹钟管理</h2>
 <label>闹钟 <select id="alarm"><option value="1">闹钟 1</option><option value="2">闹钟 2</option></select></label>
 <button id="alarmLoad" onclick="alarmReadAll()">读取设备设置</button>
 <div id="alarmEditor" class="alarm-grid">
@@ -23,7 +26,56 @@
 <p><input id="rtFile" type="file" accept=".mp3,audio/mpeg"><button id="rtUpload" onclick="uploadRingtone()" disabled>上传到小易</button></p>
 <div id="rtList"></div><p id="rtMessage" role="status"></p><p id="rtJob" role="status"></p>
 <details><summary>旧版 210 下载测试</summary><p>仅用于已验证的实验编号 151–199，不会自动登记铃声。</p><input id="musicId" type="number" min="151" max="199" value="151"><input id="musicFile" type="file" accept=".mp3,audio/mpeg"><button onclick="uploadMusic()">上传 MP3</button><div id="musicList"></div><pre id="musicResult"></pre></details>
-</section><section><h2>协议调试</h2><select id="labK"><option>205</option><option>206</option><option>202</option><option>210</option><option>213</option><option>214</option></select><input id="labV" value="0"><button onclick="rawLab()">发送</button><pre id="labResult"></pre></section><section><h2>通信日志</h2><pre id="logs"></pre></section><script>async function cmd(k,v=0){try{let r=await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k,v})});msg.textContent=r.ok?describe(await r.json()):await r.text()}catch(e){msg.textContent=e}}async function refresh(){try{let s=await(await fetch('/status')).json();state.textContent=s.online?'设备 TCP 已连接':'设备未连接';logs.textContent=s.logs.join('\n')}catch(e){state.textContent='后台不可达'}}refresh();setInterval(refresh,2000)
+</section><section><h2>协议调试</h2><select id="labK"><option>205</option><option>206</option><option>202</option><option>210</option><option>213</option><option>214</option></select><input id="labV" value="0"><button onclick="rawLab()">发送</button><pre id="labResult"></pre></section><section><h2>通信日志</h2><pre id="logs"></pre></section><script>async function cmd(k,v=0){try{let r=await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k,v})});msg.textContent=r.ok?describe(await r.json()):await r.text()}catch(e){msg.textContent=e}}let ctrlOnline=false,ctrlBusy=false,screenLoaded=false,volLoaded=false;
+async function refresh(){try{let s=await(await fetch('/status')).json();state.textContent=s.online?'设备 TCP 已连接':'设备未连接';logs.textContent=s.logs.join('\n');
+  const online=s.online===1;if(online!==ctrlOnline){ctrlOnline=online;if(!online){screenLoaded=volLoaded=false;byId('screenMode').value='';byId('sysVolText').textContent='—';}controlButtons();if(online)readDeviceControls()}
+}catch(e){state.textContent='后台不可达';ctrlOnline=false;screenLoaded=volLoaded=false;controlButtons()}}
+function controlButtons(){
+  byId('controlRead').disabled=ctrlBusy||!ctrlOnline;
+  for(const id of ['screenMode','screenApply'])byId(id).disabled=ctrlBusy||!ctrlOnline||!screenLoaded;
+  for(const id of ['sysVol','volApply'])byId(id).disabled=ctrlBusy||!ctrlOnline||!volLoaded;
+}
+async function controlCall(k,v=0){
+  const r=await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k,v})});
+  if(!r.ok)throw Error(await r.text());return r.json();
+}
+async function readScreen(){
+  const auto=(await controlCall(163)).value;
+  screenLoaded=true;
+  if(auto===1){byId('screenMode').value='auto';return}
+  try{byId('screenMode').value=String((await controlCall(165)).value)}
+  catch(e){byId('screenMode').value='';throw Error(e.message+'；请选择一个有效档位重新应用')}
+
+}
+async function readVolume(){
+  const v=(await controlCall(213)).value;
+  byId('sysVol').value=v;byId('sysVolText').textContent=v+'%';volLoaded=true;
+}
+async function readDeviceControls(){
+  if(ctrlBusy||!ctrlOnline)return;
+  ctrlBusy=true;controlButtons();byId('controlMsg').textContent='正在读取设备设置…';
+  const errors=[];
+  try{screenLoaded=false;await readScreen()}catch(e){errors.push('屏幕：'+e.message)}
+  try{volLoaded=false;await readVolume()}catch(e){errors.push('音量：'+e.message)}
+  ctrlBusy=false;controlButtons();byId('controlMsg').textContent=errors.length?errors.join('；'):'已读取设备实际设置';
+}
+async function applyScreen(){
+  if(ctrlBusy||!ctrlOnline||!screenLoaded)return;
+  const mode=byId('screenMode').value;if(!['auto','1','2','3','4'].includes(mode))return;
+  ctrlBusy=true;controlButtons();
+  try{await controlCall(mode==='auto'?164:166,mode==='auto'?1:Number(mode));
+    await readScreen();byId('controlMsg').textContent='屏幕设置已回读确认';
+  }catch(e){screenLoaded=false;byId('controlMsg').textContent=e.message+'；请重新读取设备设置。'}
+  finally{ctrlBusy=false;controlButtons()}
+}
+async function applyVolume(){
+  if(ctrlBusy||!ctrlOnline||!volLoaded)return;
+  const v=Number(byId('sysVol').value);ctrlBusy=true;controlButtons();
+  try{const r=await controlCall(214,v);byId('sysVol').value=r.value;byId('sysVolText').textContent=r.value+'%';byId('controlMsg').textContent='设备音量已回读确认：'+r.value+'%'}
+  catch(e){volLoaded=false;byId('controlMsg').textContent=e.message+'；请重新读取设备设置。'}
+  finally{ctrlBusy=false;controlButtons()}
+}
+controlButtons();refresh();setInterval(refresh,2000)
 const weekdayDefs=[[2,'周一'],[4,'周二'],[8,'周三'],[16,'周四'],[32,'周五'],[64,'周六'],[128,'周日']];
 let alarmSnapshot=null,alarmNumber=null,alarmBusy=false;
 const fieldIds=['wakeOn','wakeTime','wakeVol','snooze','wakeLight','wakeBright','wakeAI','sleepOn','sleepTime','sleepLight','sleepVol'];

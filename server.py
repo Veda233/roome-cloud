@@ -10,7 +10,7 @@ DEVICE_NETWORK=ipaddress.ip_network(os.getenv('DEVICE_NETWORK','192.168.50.0/24'
 TOKEN=os.getenv('ROOME_TOKEN','roome-local-token-2026')
 logs=collections.deque(maxlen=200); clients=set(); decoder=json.JSONDecoder()
 last_heartbeat=0; last_reply={}
-reply_waiters={}; command_lock=asyncio.Lock()
+reply_waiters={}; command_lock=asyncio.Lock(); control_lock=asyncio.Lock()
 MUSIC=Path('/data/music')
 ALARM_READ=set(range(103,132,2)); ALARM_WRITE=set(range(104,133,2))
 LOGIN_ACK=os.getenv('ROOME_LOGIN_ACK',os.getenv('ROOME_HEARTBEAT_ACK','1'))=='1'
@@ -129,6 +129,7 @@ async def lab(r):
     if type(k) is not int or k not in ALARM_READ|ALARM_WRITE|{202,205,206,210,213,214}: raise web.HTTPBadRequest(text='Unsupported command')
     if k in ALARM_READ|ALARM_WRITE: raise web.HTTPBadRequest(text='请使用闹钟管理接口（需要 102 和 src）')
     if k in {206,210,202,214} and d.get('confirm') is not True: raise web.HTTPBadRequest(text='Explicit confirmation required')
+    if k==214 and (type(v) is not int or not 0<=v<=100): raise web.HTTPBadRequest(text='音量必须是 0–100 的整数')
     if len(json.dumps(v).encode())>8192: raise web.HTTPBadRequest(text='Payload too large')
     if k in (205,206) and 'ringtones' in r.app:
         async with r.app['ringtones'].lock:
@@ -157,21 +158,58 @@ async def music_file(r):
     path=MUSIC/f'{int(n)}.mp3'
     if not path.is_file(): raise web.HTTPNotFound()
     return web.FileResponse(path,headers={'Content-Type':'audio/mpeg'})
+CONTROL_READS={163:(0,1),165:(1,4),213:(0,100)}
+CONTROL_WRITES={164:(163,0,1),166:(165,1,4),214:(213,0,100)}
+
+async def read_control(k):
+    data=await exchange(k,0)
+    r=data.get('reply')
+    v=r.get('v') if isinstance(r,dict) else None
+    lo,hi=CONTROL_READS[k]
+    if (not isinstance(r,dict) or r.get('c')!=200 or r.get('k')!=[k]
+        or not isinstance(v,list) or len(v)!=1 or type(v[0]) is not int or not lo<=v[0]<=hi):
+        raise web.HTTPBadGateway(text='设备未返回有效的 '+str(k)+' 读取值')
+    return data,v[0]
+
+async def write_control(k,v):
+    read_k,lo,hi=CONTROL_WRITES[k]
+    if type(v) is not int or not lo<=v<=hi:
+        raise web.HTTPBadRequest(text=f'指令 {k} 的有效值为 {lo}–{hi}（整数）')
+    # 166 is an explicit choice of manual brightness. Automatic mode can override it.
+    if k==166:
+        _,auto=await read_control(163)
+        if auto:
+            await exchange(164,0)
+            _,auto=await read_control(163)
+            if auto!=0:
+                raise web.HTTPConflict(text='自动亮度未关闭，未发送手动亮度')
+    await exchange(k,v)
+    data,actual=await read_control(read_k)
+    if actual!=v:
+        raise web.HTTPConflict(text=f'设备回读为 {actual}，与设置值 {v} 不同')
+    return {**data,'value':actual,'verified':True}
+
 async def command(r):
-    if r.headers.get('Origin') != f'{r.scheme}://{r.host}': raise web.HTTPForbidden()
+    same_origin(r)
     if not clients: raise web.HTTPServiceUnavailable(text='设备未连接')
-    d=await r.json(); k=int(d['k']); v=d.get('v',0)
+    d=await r.json(); k=d.get('k'); v=d.get('v',0)
+    if type(k) is not int: raise web.HTTPBadRequest(text='无效指令')
+    if k in CONTROL_READS or k in CONTROL_WRITES:
+        if len(clients)!=1: raise web.HTTPServiceUnavailable(text='需要唯一的小易连接')
+        async with control_lock:
+            if k in CONTROL_READS:
+                data,value=await read_control(k)
+                return web.json_response({**data,'value':value})
+            return web.json_response(await write_control(k,v))
     if k==10: v=int(time.time())
     elif k==182: v=int(bool(v))
-    elif k in (166,170):
-        try:
-            if v is None: raise ValueError('missing volume')
-            v=max(0,min(100,int(v)))
-        except (TypeError,ValueError): raise web.HTTPBadRequest(text='Volume must be an integer from 0 to 100')
-    elif k in (9,165,169,181): v=0
+    elif k==170:
+        if type(v) is not int or not 0<=v<=100:
+            raise web.HTTPBadRequest(text='灯光亮度必须是 0–100 的整数')
+    elif k in (9,169,181): v=0
     else: raise web.HTTPBadRequest()
     return web.json_response(await exchange(k,v))
-async def status(r): return web.json_response({'online':len(clients),'logs':list(logs),'last_heartbeat':last_heartbeat,'last_reply':last_reply,'version':'0.6'})
+async def status(r): return web.json_response({'online':len(clients),'logs':list(logs),'last_heartbeat':last_heartbeat,'last_reply':last_reply,'version':'0.6.2'})
 async def index(r): return web.FileResponse('/srv/index.html')
 async def main():
     os.makedirs('/data',exist_ok=True)
