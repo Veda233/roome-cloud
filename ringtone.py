@@ -52,11 +52,13 @@ class Ringtones:
             raise web.HTTPForbidden()
         # Only the peer currently connected to the original device protocol.
         peers = {w.get_extra_info('peername')[0] for w in self.clients}
-        if peers != {r.remote}:
+        if len(self.clients) != 1 or peers != {r.remote}:
             raise web.HTTPServiceUnavailable(text='等待小易唯一 TCP 连接')
 
     def online(self):
-        return time.monotonic() - self.last_seen < 20 and self.agent_ip is not None
+        return (self.agent_ip is not None and time.monotonic() - self.last_seen < 20
+                and len(self.clients) == 1
+                and {w.get_extra_info('peername')[0] for w in self.clients} == {self.agent_ip})
 
     def pending(self):
         return self.job and self.job['state'] in ('queued','running')
@@ -106,6 +108,12 @@ class Ringtones:
     def check_idle(self):
         if self.pending():
             raise web.HTTPConflict(text='文件操作进行中')
+
+    async def status(self, r):
+        self.guard(r)
+        return web.json_response({'agent':self.online(),'device':len(self.clients)==1,
+                                  'job':self.public_job()},
+                                 headers={'Cache-Control':'no-store'})
 
     async def state(self, r):
         self.guard(r)
@@ -275,7 +283,7 @@ class Ringtones:
 
     def routes(self, app):
         for method,path,handler in [
-            ('GET','/ringtones',self.state),('POST','/ringtones/select',self.select),
+            ('GET','/ringtones',self.state),('GET','/ringtones/status',self.status),('POST','/ringtones/select',self.select),
             ('POST','/ringtones/upload',self.upload),('POST','/ringtones/delete',self.delete),
             ('POST','/ringtones/setup',self.setup_command),('GET','/ringtones/preview/{id:[0-9]+}.mp3',self.preview),
             ('GET','/ringtone-agent/setup',self.setup),('GET','/ringtone-agent/poll',self.poll),

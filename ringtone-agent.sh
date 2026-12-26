@@ -11,6 +11,7 @@ if ! "$BB" mkdir "$LOCK" 2>/dev/null; then echo 'Ringtone agent already running 
 trap '"$BB" rm -r "$LOCK"; exit' INT TERM HUP
 trap '"$BB" rm -r "$LOCK"' EXIT
 echo 'Roome ringtone agent running. Ctrl-C to stop.'
+connected=unknown
 while :; do
     # Globbing is only enabled for local inventory, never for server commands.
     set +f
@@ -22,7 +23,14 @@ while :; do
         files=${files}${files:+,}$n
     done
     set -f
-    line=$("$BB" wget -q -T 15 -O - "$BASE/ringtone-agent/poll?token=$TOKEN&files=$files") || { "$BB" sleep 3; continue; }
+    if ! line=$("$BB" wget -q -T 15 -O - "$BASE/ringtone-agent/poll?token=$TOKEN&files=$files"); then
+        [ "$connected" = no ] || echo "Cannot contact ringtone server $BASE (check network, device TCP connection or setup token); retrying."
+        connected=no
+        "$BB" sleep 3
+        continue
+    fi
+    [ "$connected" = yes ] || echo "Connected to ringtone server $BASE"
+    connected=yes
     set -- $line
     [ "$#" = 4 ] || { "$BB" sleep 3; continue; }
     job=$1 op=$2 id=$3 digest=$4
