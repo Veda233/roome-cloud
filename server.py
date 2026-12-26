@@ -1,6 +1,7 @@
 import asyncio, json, ssl, os, time, collections, logging, subprocess, ipaddress
 from pathlib import Path
 from aiohttp import web
+from ringtone import Ringtones
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(message)s')
 IP=str(ipaddress.IPv4Address(os.getenv('ROOME_IP','192.168.50.236')))
 DEVICE=str(ipaddress.IPv4Address(os.getenv('DEVICE_IP','192.168.50.24')))
@@ -111,6 +112,10 @@ async def lab(r):
     if type(k) is not int or k not in ALARM_READ|ALARM_WRITE|{202,205,206,210,213,214}: raise web.HTTPBadRequest(text='Unsupported command')
     if k in ALARM_WRITE|{206,210,202,214} and d.get('confirm') is not True: raise web.HTTPBadRequest(text='Explicit confirmation required')
     if len(json.dumps(v).encode())>8192: raise web.HTTPBadRequest(text='Payload too large')
+    if k in (205,206) and 'ringtones' in r.app:
+        async with r.app['ringtones'].lock:
+            if k==206: r.app['ringtones'].check_idle()
+            return web.json_response(await exchange(k,v))
     return web.json_response(await exchange(k,v))
 async def music_list(r):
     return web.json_response([{'id':int(p.stem),'size':p.stat().st_size,'url':f'http://{IP}:28688/music/{p.name}'} for p in sorted(MUSIC.glob('*.mp3')) if p.stem.isdigit()])
@@ -148,7 +153,7 @@ async def command(r):
     elif k in (9,165,169,181): v=0
     else: raise web.HTTPBadRequest()
     return web.json_response(await exchange(k,v))
-async def status(r): return web.json_response({'online':len(clients),'logs':list(logs),'last_heartbeat':last_heartbeat,'last_reply':last_reply,'version':'0.4'})
+async def status(r): return web.json_response({'online':len(clients),'logs':list(logs),'last_heartbeat':last_heartbeat,'last_reply':last_reply,'version':'0.6'})
 async def index(r): return web.FileResponse('/srv/index.html')
 async def main():
     os.makedirs('/data',exist_ok=True)
@@ -183,7 +188,7 @@ async def main():
     dns=await asyncio.create_subprocess_exec('/usr/local/bin/coredns','-conf','/tmp/Corefile')
     try:
         a=web.Application(); a.router.add_route('*','/authDevice',auth); ar=web.AppRunner(a,access_log=None); await ar.setup(); await web.TCPSite(ar,IP,443,ssl_context=ctx).start()
-        b=web.Application(client_max_size=5*1024*1024); b.router.add_get('/',index); b.router.add_get('/status',status); b.router.add_post('/command',command); b.router.add_post('/lab',lab); b.router.add_get('/music',music_list); b.router.add_post('/music',music_upload); b.router.add_get('/music/{id}.mp3',music_file); br=web.AppRunner(b,access_log=None); await br.setup(); await web.TCPSite(br,IP,28688).start()
+        b=web.Application(client_max_size=5*1024*1024); b.router.add_get('/',index); b.router.add_get('/status',status); b.router.add_post('/command',command); b.router.add_post('/lab',lab); b.router.add_get('/music',music_list); b.router.add_post('/music',music_upload); b.router.add_get('/music/{id}.mp3',music_file); b['ringtones']=Ringtones(IP,exchange,same_origin,allowed,clients); b['ringtones'].routes(b); br=web.AppRunner(b,access_log=None); await br.setup(); await web.TCPSite(br,IP,28688).start()
         s=await asyncio.start_server(tcp,IP,9898); log('服务启动')
         async with s:
             code=await dns.wait()
