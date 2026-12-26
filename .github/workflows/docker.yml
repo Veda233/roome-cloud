@@ -1,7 +1,7 @@
 name: Build and publish
 on:
   push:
-    branches: [main]
+    branches: [main, v0.6-local-ringtones]
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,5 +23,5 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ghcr.io/veda233/roome-cloud:latest
+          tags: ghcr.io/veda233/roome-cloud:${{ github.ref_name == 'main' && 'latest' || 'v0.6-test' }}
           labels: org.opencontainers.image.source=https://github.com/Veda233/roome-cloud
