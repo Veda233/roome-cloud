@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROOME 私有云</title><style>body{font:16px system-ui;background:#f3f5f8;color:#182333;max-width:720px;margin:30px auto;padding:16px}section{background:white;padding:20px;border-radius:14px;margin:12px 0}button{padding:10px 16px;margin:4px;border:0;border-radius:8px;background:#245b91;color:white}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto}input{width:55%}.alarm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:15px 0}.alarm-item{border:1px solid #e0e5ec;border-radius:10px;padding:10px}.alarm-item label{display:block;margin-bottom:6px}.alarm-item input,.alarm-item select{box-sizing:border-box;width:100%;padding:7px}.alarm-item small{display:block;color:#667;margin-top:5px}details{margin-top:15px}summary{cursor:pointer}</style><h1>ROOME 私有云 <small>V0.5 闹钟验证版</small></h1><section><b id="state">正在连接</b><p id="msg"></p><button onclick="cmd(10)">校准时间</button><button onclick="cmd(9)">读取时间</button><button onclick="cmd(182,true)">开灯</button><button onclick="cmd(182,false)">关灯</button><p>灯光亮度 <input id="lamp" type="range" min="0" max="100" value="50"><button onclick="cmd(170,+lamp.value)">应用</button></p><p>屏幕对比度 <input id="screen" type="range" min="0" max="100" value="3"><button onclick="cmd(166,+screen.value)">应用</button></p></section><section><h2>闹钟管理 <small>协议验证版</small></h2>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ROOME 私有云</title><style>body{font:16px system-ui;background:#f3f5f8;color:#182333;max-width:720px;margin:30px auto;padding:16px}section{background:white;padding:20px;border-radius:14px;margin:12px 0}button{padding:10px 16px;margin:4px;border:0;border-radius:8px;background:#245b91;color:white}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto}input{width:55%}.alarm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:15px 0}.alarm-item{border:1px solid #e0e5ec;border-radius:10px;padding:10px}.alarm-item label{display:block;margin-bottom:6px}.alarm-item input,.alarm-item select{box-sizing:border-box;width:100%;padding:7px}.alarm-item small{display:block;color:#667;margin-top:5px}details{margin-top:15px}summary{cursor:pointer}</style><h1>ROOME 私有云 <small>V0.6 本机铃声管理</small></h1><section><b id="state">正在连接</b><p id="msg"></p><button onclick="cmd(10)">校准时间</button><button onclick="cmd(9)">读取时间</button><button onclick="cmd(182,true)">开灯</button><button onclick="cmd(182,false)">关灯</button><p>灯光亮度 <input id="lamp" type="range" min="0" max="100" value="50"><button onclick="cmd(170,+lamp.value)">应用</button></p><p>屏幕对比度 <input id="screen" type="range" min="0" max="100" value="3"><button onclick="cmd(166,+screen.value)">应用</button></p></section><section><h2>闹钟管理 <small>协议验证版</small></h2>
 <p>选择闹钟后可读取单项参数、修改并发送到设备。原厂参数封装仍在验证中：设备返回 c:200 仅代表已应答，不代表已保存；请以小易实际表现为准。</p>
 <label>闹钟 <select id="alarm"><option value="1">闹钟 1</option><option value="2">闹钟 2</option></select></label>
 <button onclick="alarmReadAll()">读取全部参数</button>
@@ -7,7 +7,17 @@
 <p id="alarmHint">读取结果只作为设备回复展示，不能自动判定为真实闹钟状态。修改前请先读取。</p>
 <pre id="alarmResult"></pre>
 <details><summary>高级：原始闹钟指令</summary><p>用于确认原厂协议，不建议直接修改未知字段。</p><label>参数 <select id="field"></select></label><button onclick="alarmRead()">试读</button><p>原始 JSON <input id="payload" value="1"><button onclick="alarmWrite()">试写</button></p></details>
-</section><section><h2>自定义铃声库</h2><p>上传后保存在 NAS；点击发送下载才会尝试写入小易。151–199 为实验编号，不覆盖已知原厂 141–150。</p><input id="musicId" type="number" min="151" max="199" value="151"><input id="musicFile" type="file" accept=".mp3,audio/mpeg"><button onclick="uploadMusic()">上传 MP3</button><div id="musicList"></div><pre id="musicResult"></pre><p>设置铃声：先读取 205，确认音乐配置的完整结构，再通过下方 206 联调。暂不自动合并配置。</p></section><section><h2>协议调试</h2><select id="labK"><option>205</option><option>206</option><option>202</option><option>210</option><option>213</option><option>214</option></select><input id="labV" value="0"><button onclick="rawLab()">发送</button><pre id="labResult"></pre></section><section><h2>通信日志</h2><pre id="logs"></pre></section><script>async function cmd(k,v=0){try{let r=await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k,v})});msg.textContent=r.ok?describe(await r.json()):await r.text()}catch(e){msg.textContent=e}}async function refresh(){try{let s=await(await fetch('/status')).json();state.textContent=s.online?'设备 TCP 已连接':'设备未连接';logs.textContent=s.logs.join('\n')}catch(e){state.textContent='后台不可达'}}refresh();setInterval(refresh,2000)
+</section><section><h2>小易本机铃声管理</h2>
+<p id="rtAgent">尚未读取</p>
+<button onclick="refreshRingtones()">读取设备铃声</button>
+<button onclick="setupRingtones()">获取一次性助手启动命令</button>
+<pre id="rtSetup" hidden></pre>
+<p>选择闹钟铃声（原厂 141–150 保留）</p>
+<div class="alarm-grid"><div class="alarm-item"><label for="rtA1">闹钟 1</label><select id="rtA1" disabled></select><button onclick="saveRingtone(1)">应用</button></div><div class="alarm-item"><label for="rtA2">闹钟 2</label><select id="rtA2" disabled></select><button onclick="saveRingtone(2)">应用</button></div></div>
+<p><input id="rtFile" type="file" accept=".mp3,audio/mpeg"><button id="rtUpload" onclick="uploadRingtone()" disabled>上传到小易</button></p>
+<div id="rtList"></div><p id="rtMessage" role="status"></p><p id="rtJob" role="status"></p>
+<details><summary>旧版 210 下载测试</summary><p>仅用于已验证的实验编号 151–199，不会自动登记铃声。</p><input id="musicId" type="number" min="151" max="199" value="151"><input id="musicFile" type="file" accept=".mp3,audio/mpeg"><button onclick="uploadMusic()">上传 MP3</button><div id="musicList"></div><pre id="musicResult"></pre></details>
+</section><section><h2>协议调试</h2><select id="labK"><option>205</option><option>206</option><option>202</option><option>210</option><option>213</option><option>214</option></select><input id="labV" value="0"><button onclick="rawLab()">发送</button><pre id="labResult"></pre></section><section><h2>通信日志</h2><pre id="logs"></pre></section><script>async function cmd(k,v=0){try{let r=await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({k,v})});msg.textContent=r.ok?describe(await r.json()):await r.text()}catch(e){msg.textContent=e}}async function refresh(){try{let s=await(await fetch('/status')).json();state.textContent=s.online?'设备 TCP 已连接':'设备未连接';logs.textContent=s.logs.join('\n')}catch(e){state.textContent='后台不可达'}}refresh();setInterval(refresh,2000)
 const fields=['启用','小时','分钟','唤醒音乐模式','音量','唤醒灯光','亮度','智能唤醒','贪睡','睡眠提醒启用','睡眠提醒小时','睡眠提醒分钟','睡眠提醒灯光','睡眠提醒音量','重复周期'];
 const alarmDefs=[
 {label:'启用闹钟',type:'select',options:[[0,'关闭'],[1,'开启']]},
@@ -97,4 +107,67 @@ async function rawLab(){try{let k=+labK.value,v=JSON.parse(labV.value),w=![205,2
 async function uploadMusic(){try{let f=musicFile.files[0];if(!f)throw Error('请选择 MP3');let r=await fetch('/music?id='+encodeURIComponent(musicId.value),{method:'POST',body:f});if(!r.ok)throw Error(await r.text());musicResult.textContent='已上传 NAS，尚未下载到小易';await listMusic()}catch(e){musicResult.textContent=e.message}}
 async function listMusic(){let files=await(await fetch('/music')).json();musicList.replaceChildren();for(let f of files){let row=document.createElement('p'),a=document.createElement('audio'),b=document.createElement('button');row.append('铃声 '+f.id+' ');a.controls=true;a.preload='none';a.src=f.url;b.textContent='发送下载';b.onclick=async()=>{if(!confirm('确认尝试下载到小易？'))return;try{musicResult.textContent=describe(await labCall(210,[f.url],true))}catch(e){musicResult.textContent=e.message}};row.append(a,b);musicList.append(row)}}
 listMusic().catch(e=>musicResult.textContent=e.message);
+
+let rtState=null, rtWorking=false, rtTimer=null;
+async function rtCall(path,body,method='POST'){
+  const opt=body===undefined?{}:{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
+  const r=await fetch(path,opt);if(!r.ok)throw Error(await r.text());return r.json();
+}
+function byId(id){return document.getElementById(id)}
+async function setupRingtones(){
+  try{const x=await rtCall('/ringtones/setup',{});byId('rtSetup').hidden=false;byId('rtSetup').textContent=x.command+'\n\n在小易终端执行上面一行，保持助手运行。不要公开此命令。';}
+  catch(e){byId('rtMessage').textContent=e.message}
+}
+function rtBusy(){return rtWorking||!!(rtState?.job&&['queued','running'].includes(rtState.job.state))}
+function renderRingtones(){
+  const s=rtState,busy=rtBusy();byId('rtAgent').textContent=s.agent?'文件助手已连接':'文件助手离线；仍可读取、切换已登记铃声';
+  byId('rtUpload').disabled=!s.agent||busy;byId('rtList').replaceChildren();
+  for(let a of [1,2]){
+    const select=byId('rtA'+a),current=s.config['wakeup'+a+'_ring_id'];select.replaceChildren();
+    for(let n=141;n<=150;n++)select.add(new Option('原厂铃声 '+n,n));
+    for(let f of s.files.filter(x=>x.registered&&x.present!==false))select.add(new Option(f.name+' ('+f.id+')',f.id));
+    if(!Array.from(select.options).some(o=>+o.value===current))select.add(new Option('当前 '+current+'（未在可用列表）',current));
+    select.value=current;select.disabled=busy;
+  }
+  for(let f of s.files){
+    const card=document.createElement('div');card.className='alarm-item';
+    const p=document.createElement('p');p.textContent=f.name+' · '+f.id+' · '+(f.used?'使用中':'未使用')+' · '+(f.present===null?'文件未核对':f.present?'设备文件存在':'设备文件缺失')+(f.registered?'':' · 未登记');card.append(p);
+    if(f.preview){const audio=document.createElement('audio');audio.controls=true;audio.preload='none';audio.src='/ringtones/preview/'+f.id+'.mp3';card.append(audio)}
+    const replace=document.createElement('button');replace.textContent='替换 MP3';replace.disabled=busy||!s.agent||!f.present;
+    replace.onclick=()=>{const inp=document.createElement('input');inp.type='file';inp.accept='.mp3,audio/mpeg';inp.onchange=()=>{if(inp.files[0]&&confirm('替换 '+f.id+'？保留原铃声编号和闹钟设定。请确保当前没有响铃。'))sendRingtone(inp.files[0],f.id)};inp.click()};
+    const del=document.createElement('button');del.textContent='删除';del.disabled=busy||!s.agent||!f.present||f.used;del.onclick=()=>deleteRingtone(f.id);
+    card.append(replace,del);byId('rtList').append(card);
+  }
+  byId('rtJob').textContent=s.job?s.job.message+'（'+s.job.ring+'）':'';
+}
+async function refreshRingtones(){
+  try{rtState=await rtCall('/ringtones');renderRingtones();if(rtBusy()&&!rtTimer)rtTimer=setTimeout(()=>{rtTimer=null;refreshRingtones()},2500)}
+  catch(e){byId('rtMessage').textContent=e.message;if(rtBusy()&&!rtTimer)rtTimer=setTimeout(()=>{rtTimer=null;refreshRingtones()},5000)}
+}
+async function saveRingtone(a){
+  const select=byId('rtA'+a);if(!rtState||rtBusy()||select.disabled)return;
+  const n=+select.value;if(!confirm('设置闹钟 '+a+' 的铃声为 '+n+'？'))return;
+  rtWorking=true;try{await rtCall('/ringtones/select',{alarm:a,id:n});byId('rtMessage').textContent='已保存并回读确认';}
+  catch(e){byId('rtMessage').textContent=e.message}finally{rtWorking=false;await refreshRingtones()}
+}
+function mp3Seconds(file){
+  return new Promise(resolve=>{const a=new Audio(),u=URL.createObjectURL(file);let timer;
+    const finish=n=>{clearTimeout(timer);a.removeAttribute('src');URL.revokeObjectURL(u);resolve(n)};
+    a.onloadedmetadata=()=>finish(Number.isFinite(a.duration)?Math.min(86400,Math.ceil(a.duration)):0);
+    a.onerror=()=>finish(0);timer=setTimeout(()=>finish(0),2000);a.preload='metadata';a.src=u;});
+}
+async function uploadRingtone(){const f=byId('rtFile').files[0];if(!f){byId('rtMessage').textContent='请选择 MP3';return}await sendRingtone(f,0)}
+async function sendRingtone(f,replace){
+  if(!rtState?.agent||rtBusy())return;
+  rtWorking=true;byId('rtMessage').textContent='正在准备上传…';
+  try{if(f.size>5*1024*1024)throw Error('MP3 不得超过 5 MiB');const sec=await mp3Seconds(f);
+    const q=new URLSearchParams({replace:String(replace),name:f.name,sec:String(sec)});
+    const r=await fetch('/ringtones/upload?'+q,{method:'POST',body:f});if(!r.ok)throw Error(await r.text());await r.json();
+  }catch(e){byId('rtMessage').textContent=e.message}finally{rtWorking=false;await refreshRingtones()}
+}
+async function deleteRingtone(id){
+  if(rtBusy()||!confirm('永久删除小易本机及 NAS 备份中的自定义铃声 '+id+'？'))return;
+  rtWorking=true;try{await rtCall('/ringtones/delete',{id})}catch(e){byId('rtMessage').textContent=e.message}finally{rtWorking=false;await refreshRingtones()}
+}
+
 </script></html>
