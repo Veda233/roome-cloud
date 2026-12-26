@@ -2,6 +2,7 @@ import asyncio
 import copy
 import json
 import unittest
+from unittest.mock import patch
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from alarm import Alarms, FIELDS, packet, decode
@@ -60,6 +61,50 @@ class AlarmTest(unittest.IsolatedAsyncioTestCase):
         self.ignore='wakeup_volume'
         r=await self.save(2,{'wakeup_hour':6,'wakeup_volume':20});self.assertEqual(r.status,409)
         d=await r.json();self.assertEqual(d['mismatch'],['wakeup_volume']);self.assertEqual(d['values']['wakeup_hour'],6)
+
+class DeviceControlsTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.values={163:1,165:3,213:30}
+        self.calls=[];self.ignore=None
+        async def exchange(k,v):
+            self.calls.append((k,v))
+            if k in (164,166,214) and k!=self.ignore:
+                self.values[k-1]=v
+            return {'sent':True,'reply':{'k':[k],'v':[self.values.get(k,0)],'c':200}}
+        self.mock=patch.object(server,'exchange',exchange)
+        self.mock.start()
+        self.peer=object();server.clients.add(self.peer)
+        app=web.Application();app.router.add_post('/command',server.command)
+        self.client=TestClient(TestServer(app));await self.client.start_server()
+        self.origin=str(self.client.make_url('/')).rstrip('/')
+    async def asyncTearDown(self):
+        await self.client.close();server.clients.discard(self.peer);self.mock.stop()
+    async def send(self,k,v=0):
+        return await self.client.post('/command',json={'k':k,'v':v},headers={'Origin':self.origin})
+    async def test_screen_manual_disables_auto_and_verifies(self):
+        r=await self.send(166,4)
+        self.assertEqual(r.status,200,await r.text())
+        self.assertTrue((await r.json())['verified'])
+        self.assertEqual(self.calls,[(163,0),(164,0),(163,0),(166,4),(165,0)])
+        self.assertEqual(self.values[165],4)
+        r=await self.send(164,1);self.assertEqual(r.status,200)
+        self.assertEqual(self.values[163],1)
+    async def test_invalid_screen_never_reaches_device(self):
+        for v in (0,5,25,100,-1,1.5,True,'2'):
+            r=await self.send(166,v);self.assertEqual(r.status,400)
+        self.assertEqual(self.calls,[])
+    async def test_volume_uses_confirmed_keys(self):
+        r=await self.send(213);self.assertEqual((await r.json())['value'],30)
+        r=await self.send(214,25);self.assertEqual(r.status,200)
+        self.assertEqual((await r.json())['value'],25)
+        self.assertEqual(self.calls,[(213,0),(214,25),(213,0)])
+        r=await self.send(214,101);self.assertEqual(r.status,400)
+    async def test_write_mismatch_and_auto_rejection(self):
+        self.ignore=164
+        r=await self.send(166,2);self.assertEqual(r.status,409)
+        self.assertNotIn((166,2),self.calls)
+        self.ignore=214
+        r=await self.send(214,20);self.assertEqual(r.status,409)
 
 class TcpTest(unittest.IsolatedAsyncioTestCase):
     async def test_correlation(self):
